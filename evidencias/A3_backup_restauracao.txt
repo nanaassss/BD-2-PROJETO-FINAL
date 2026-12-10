@@ -1,0 +1,141 @@
+A3 - Backup e recuperação
+=========================
+Objetivo: Recuperar registros apagados por engano em um segundo banco.
+Ambiente: PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) (Linux), cliente psql
+Executado em: 07/12/2026
+Hipótese inicial: O banco restaurado terá a mesma contagem de antes da exclusão.
+
+
+--- 1. Estado antes ---
+lab_semana_tec (postgres)> SELECT (SELECT COUNT(*) FROM lab_inscricoes.estudantes) AS estudantes, (SELECT COUNT(*) FROM lab_inscricoes.atividades) AS atividades, (SELECT COUNT(*) FROM lab_inscricoes.inscricoes) AS inscricoes;
+ estudantes | atividades | inscricoes 
+------------+------------+------------
+         10 |          3 |          9
+(1 row)
+
+lab_semana_tec (postgres)> SELECT id_inscricao,id_estudante,id_atividade,situacao FROM lab_inscricoes.inscricoes ORDER BY 1;
+ id_inscricao | id_estudante | id_atividade | situacao  
+--------------+--------------+--------------+-----------
+            1 |            3 |            2 | ativa
+            2 |            4 |            2 | ativa
+            3 |            5 |            2 | ativa
+            4 |            6 |            3 | ativa
+            5 |            7 |            3 | ativa
+            6 |            8 |            3 | ativa
+            7 |            9 |            3 | ativa
+            8 |           10 |            2 | cancelada
+           12 |            1 |            2 | cancelada
+(9 rows)
+
+
+--- 2. Backup customizado e roles globais ---
+$ pg_dump -U postgres -Fc -d lab_semana_tec -f backup.dump
+
+
+$ pg_dumpall -U postgres --globals-only --no-role-passwords -f roles_globais.sql
+
+
+$ ls -l backup.dump roles_globais.sql
+-rw-r--r-- 1 root root 12283 Dec  7 23:30 backup.dump
+-rw-r--r-- 1 root root  1537 Dec  7 23:30 roles_globais.sql
+
+$ pg_restore -l backup.dump
+;
+; Archive created at 2026-12-07 23:30:01 -03
+;     dbname: lab_semana_tec
+;     TOC Entries: 30
+;     Compression: gzip
+;     Dump Version: 1.15-0
+;     Format: CUSTOM
+;     Integer: 4 bytes
+;     Offset: 8 bytes
+;     Dumped from database version: 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)
+;     Dumped by pg_dump version: 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1)
+;
+;
+; Selected TOC Entries:
+;
+6; 2615 16385 SCHEMA - lab_inscricoes lab_admin
+3430; 0 0 ACL - SCHEMA lab_inscricoes lab_admin
+220; 1255 16438 FUNCTION lab_inscricoes cancelar_inscricao(integer, integer) lab_admin
+3431; 0 0 ACL lab_inscricoes FUNCTION cancelar_inscricao(p_estudante integer, p_atividade integer) lab_admin
+232; 1255 16437 FUNCTION lab_inscricoes fazer_inscricao(integer, integer) lab_admin
+3432; 0 0 ACL lab_inscricoes FUNCTION fazer_inscricao(p_estudante integer, p_atividade integer) lab_admin
+217; 1259 16397 TABLE lab_inscricoes atividades lab_admin
+3433; 0 0 ACL lab_inscricoes TABLE atividades lab_admin
+216; 1259 16386 TABLE lab_inscricoes estudantes lab_admin
+3434; 0 0 ACL lab_inscricoes TABLE estudantes lab_admin
+219; 1259 16406 TABLE lab_inscricoes inscricoes lab_admin
+3435; 0 0 ACL lab_inscricoes TABLE inscricoes lab_admin
+218; 1259 16405 SEQUENCE lab_inscricoes inscricoes_id_inscricao_seq lab_admin
+3420; 0 16397 TABLE DATA lab_inscricoes atividades lab_admin
+3419; 0 16386 TABLE DATA lab_inscricoes estudantes lab_admin
+3422; 0 16406 TABLE DATA lab_inscricoes inscricoes lab_admin
+3436; 0 0 SEQUENCE SET lab_inscricoes inscricoes_id_inscricao_seq lab_admin
+3270; 2606 16404 CONSTRAINT lab_inscricoes atividades atividades_pkey lab_admin
+3264; 2606 16396 CONSTRAINT lab_inscricoes estudantes estudantes_email_key lab_admin
+3266; 2606 16394 CONSTRAINT lab_inscricoes estudantes estudantes_matricula_key lab_admin
+3268; 2606 16392 CONSTRAINT lab_inscricoes estudantes estudantes_pkey lab_admin
+3272; 2606 16416 CONSTRAINT lab_inscricoes inscricoes inscricoes_pkey lab_admin
+3273; 1259 16427 INDEX lab_inscricoes uq_inscricao_ativa lab_admin
+3274; 2606 16422 FK CONSTRAINT lab_inscricoes inscricoes inscricoes_id_atividade_fkey lab_admin
+3275; 2606 16417 FK CONSTRAINT lab_inscricoes inscricoes inscricoes_id_estudante_fkey lab_admin
+
+
+--- 3. Exclusão acidental ---
+lab_semana_tec (postgres)> DELETE FROM lab_inscricoes.inscricoes WHERE id_atividade = 3;
+DELETE 4
+
+lab_semana_tec (postgres)> SELECT (SELECT COUNT(*) FROM lab_inscricoes.estudantes) AS estudantes, (SELECT COUNT(*) FROM lab_inscricoes.atividades) AS atividades, (SELECT COUNT(*) FROM lab_inscricoes.inscricoes) AS inscricoes;
+ estudantes | atividades | inscricoes 
+------------+------------+------------
+         10 |          3 |          5
+(1 row)
+
+
+--- 4. Restauração em outro banco ---
+$ createdb -U postgres lab_semana_tec_recuperado
+
+
+$ pg_restore -U postgres --exit-on-error --no-owner --no-acl -d lab_semana_tec_recuperado backup.dump
+
+
+
+--- 5. Comparação ---
+Original (depois da exclusão):
+lab_semana_tec (postgres)> SELECT (SELECT COUNT(*) FROM lab_inscricoes.estudantes) AS estudantes, (SELECT COUNT(*) FROM lab_inscricoes.atividades) AS atividades, (SELECT COUNT(*) FROM lab_inscricoes.inscricoes) AS inscricoes;
+ estudantes | atividades | inscricoes 
+------------+------------+------------
+         10 |          3 |          5
+(1 row)
+
+Recuperado:
+lab_semana_tec_recuperado (postgres)> SELECT (SELECT COUNT(*) FROM lab_inscricoes.estudantes) AS estudantes, (SELECT COUNT(*) FROM lab_inscricoes.atividades) AS atividades, (SELECT COUNT(*) FROM lab_inscricoes.inscricoes) AS inscricoes;
+ estudantes | atividades | inscricoes 
+------------+------------+------------
+         10 |          3 |          9
+(1 row)
+
+lab_semana_tec_recuperado (postgres)> SELECT id_inscricao,id_estudante,id_atividade,situacao FROM lab_inscricoes.inscricoes ORDER BY 1;
+ id_inscricao | id_estudante | id_atividade | situacao  
+--------------+--------------+--------------+-----------
+            1 |            3 |            2 | ativa
+            2 |            4 |            2 | ativa
+            3 |            5 |            2 | ativa
+            4 |            6 |            3 | ativa
+            5 |            7 |            3 | ativa
+            6 |            8 |            3 | ativa
+            7 |            9 |            3 | ativa
+            8 |           10 |            2 | cancelada
+           12 |            1 |            2 | cancelada
+(9 rows)
+
+
+--- Resultado observado e explicação ---
+O banco original ficou com 4 inscrições a menos (as da atividade 3) e o
+recuperado voltou com a mesma contagem de antes. Backup é gerar uma cópia dos
+dados em um momento; restauração é usar essa cópia para recriar o banco. O que
+for alterado depois do backup não está nele.
+--no-owner e --no-acl: o banco restaurado não recebe donos nem GRANTs. Para
+usá-lo com os perfis, criar as roles (03_permissoes.sql ou roles_globais.sql) e
+reaplicar as permissões. O pg_dump de um banco não inclui as roles.

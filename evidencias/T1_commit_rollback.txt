@@ -1,0 +1,83 @@
+T1 - Confirmação e cancelamento
+===============================
+Objetivo: Comparar ROLLBACK e COMMIT.
+Ambiente: PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) (Linux), cliente psql
+Executado em: 07/12/2026
+Hipótese inicial: ROLLBACK volta o nome antigo; COMMIT mantém o novo, mesmo após reiniciar.
+
+
+--- Roteiro completo ---
+$ psql -X -a -U postgres -d lab_semana_tec -f sql/04_transacoes.sql
+-- T1: ROLLBACK e COMMIT.
+--   psql -U postgres -d lab_semana_tec -a -f sql/04_transacoes.sql
+\encoding UTF8
+-- Teste 1: ROLLBACK
+SELECT id_atividade, nome FROM lab_inscricoes.atividades WHERE id_atividade = 1;
+ id_atividade |           nome            
+--------------+---------------------------
+            1 | Oficina de Banco de Dados
+(1 row)
+
+BEGIN;
+BEGIN
+UPDATE lab_inscricoes.atividades
+SET nome = 'Oficina PostgreSQL'
+WHERE id_atividade = 1;
+UPDATE 1
+-- dentro da transação a própria sessão já vê o nome novo
+SELECT id_atividade, nome FROM lab_inscricoes.atividades WHERE id_atividade = 1;
+ id_atividade |        nome        
+--------------+--------------------
+            1 | Oficina PostgreSQL
+(1 row)
+
+ROLLBACK;
+ROLLBACK
+SELECT id_atividade, nome FROM lab_inscricoes.atividades WHERE id_atividade = 1;
+ id_atividade |           nome            
+--------------+---------------------------
+            1 | Oficina de Banco de Dados
+(1 row)
+
+-- Teste 2: COMMIT
+BEGIN;
+BEGIN
+UPDATE lab_inscricoes.atividades
+SET nome = 'Oficina PostgreSQL'
+WHERE id_atividade = 1;
+UPDATE 1
+COMMIT;
+COMMIT
+SELECT id_atividade, nome FROM lab_inscricoes.atividades WHERE id_atividade = 1;
+ id_atividade |        nome        
+--------------+--------------------
+            1 | Oficina PostgreSQL
+(1 row)
+
+-- Reconectar (nova sessão) e conferir de novo
+\c
+You are now connected to database "lab_semana_tec" as user "postgres".
+SELECT id_atividade, nome FROM lab_inscricoes.atividades WHERE id_atividade = 1;
+ id_atividade |        nome        
+--------------+--------------------
+            1 | Oficina PostgreSQL
+(1 row)
+
+
+--- Reinício do servidor ---
+$ pg_ctl restart
+(servidor reiniciado)
+
+lab_semana_tec (postgres)> SELECT id_atividade, nome FROM lab_inscricoes.atividades WHERE id_atividade = 1;
+ id_atividade |        nome        
+--------------+--------------------
+            1 | Oficina PostgreSQL
+(1 row)
+
+
+--- Resultado observado e explicação ---
+Com ROLLBACK, o nome novo só apareceu dentro da transação e depois voltou a
+ser "Oficina de Banco de Dados" (atomicidade: nada da transação ficou).
+Com COMMIT, o nome "Oficina PostgreSQL" continuou depois de reconectar e de
+reiniciar o servidor (durabilidade). O teste mostra o reinício normal, não uma
+queda de energia.

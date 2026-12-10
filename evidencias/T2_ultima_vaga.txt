@@ -1,0 +1,143 @@
+T2 - Disputa pela última vaga (versão inicial)
+==============================================
+Objetivo: Reproduzir duas inscrições para uma vaga em READ COMMITTED.
+Ambiente: PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) (Linux), cliente psql
+Executado em: 07/12/2026
+Hipótese inicial: As duas sessões veem 0 inscrições e as duas conseguem inserir.
+
+lab_semana_tec (postgres)> SHOW default_transaction_isolation;
+ default_transaction_isolation 
+-------------------------------
+ read committed
+(1 row)
+
+
+--- Preparação: atividade 1 sem inscrições ---
+lab_semana_tec (postgres)> DELETE FROM lab_inscricoes.inscricoes WHERE id_atividade = 1;
+DELETE 0
+
+lab_semana_tec (postgres)> SELECT capacidade FROM lab_inscricoes.atividades WHERE id_atividade = 1;
+ capacidade 
+------------
+          1
+(1 row)
+
+lab_semana_tec (postgres)> SELECT COUNT(*) AS inscricoes_ativas FROM lab_inscricoes.inscricoes WHERE id_atividade = 1 AND situacao = 'ativa';
+ inscricoes_ativas 
+-------------------
+                 0
+(1 row)
+
+
+--- Teste 1: estudantes diferentes (1 e 2) ---
+[1] [Sessão A] BEGIN;
+BEGIN
+
+[1] [Sessão A] SELECT COUNT(*) AS inscricoes_ativas FROM lab_inscricoes.inscricoes WHERE id_atividade = 1 AND situacao = 'ativa';
+ inscricoes_ativas 
+-------------------
+                 0
+(1 row)
+
+[2] [Sessão B] BEGIN;
+BEGIN
+
+[2] [Sessão B] SELECT COUNT(*) AS inscricoes_ativas FROM lab_inscricoes.inscricoes WHERE id_atividade = 1 AND situacao = 'ativa';
+ inscricoes_ativas 
+-------------------
+                 0
+(1 row)
+
+[3] [Sessão A] INSERT INTO lab_inscricoes.inscricoes (id_estudante, id_atividade) VALUES (1, 1);
+INSERT 0 1
+
+[4] [Sessão B] INSERT INTO lab_inscricoes.inscricoes (id_estudante, id_atividade) VALUES (2, 1);
+INSERT 0 1
+
+[5] [Sessão A] COMMIT;
+COMMIT
+
+[6] [Sessão B] COMMIT;
+COMMIT
+
+lab_semana_tec (postgres)> SELECT COUNT(*) AS inscricoes_ativas FROM lab_inscricoes.inscricoes WHERE id_atividade = 1 AND situacao = 'ativa';
+ inscricoes_ativas 
+-------------------
+                 2
+(1 row)
+
+
+--- Preparação: atividade 1 sem inscrições ---
+lab_semana_tec (postgres)> DELETE FROM lab_inscricoes.inscricoes WHERE id_atividade = 1;
+DELETE 2
+
+lab_semana_tec (postgres)> SELECT capacidade FROM lab_inscricoes.atividades WHERE id_atividade = 1;
+ capacidade 
+------------
+          1
+(1 row)
+
+lab_semana_tec (postgres)> SELECT COUNT(*) AS inscricoes_ativas FROM lab_inscricoes.inscricoes WHERE id_atividade = 1 AND situacao = 'ativa';
+ inscricoes_ativas 
+-------------------
+                 0
+(1 row)
+
+
+--- Teste 2: mesmo estudante nas duas sessões ---
+[1] [Sessão A] BEGIN;
+BEGIN
+
+[1] [Sessão A] SELECT COUNT(*) AS inscricoes_ativas FROM lab_inscricoes.inscricoes WHERE id_atividade = 1 AND situacao = 'ativa';
+ inscricoes_ativas 
+-------------------
+                 0
+(1 row)
+
+[2] [Sessão B] BEGIN;
+BEGIN
+
+[2] [Sessão B] SELECT COUNT(*) AS inscricoes_ativas FROM lab_inscricoes.inscricoes WHERE id_atividade = 1 AND situacao = 'ativa';
+ inscricoes_ativas 
+-------------------
+                 0
+(1 row)
+
+[3] [Sessão A] INSERT INTO lab_inscricoes.inscricoes (id_estudante, id_atividade) VALUES (1, 1);
+INSERT 0 1
+
+[4] [Sessão B] INSERT INTO lab_inscricoes.inscricoes (id_estudante, id_atividade) VALUES (1, 1);
+      ... Sessão B BLOQUEADA (sem resposta, esperando)
+
+lab_semana_tec (postgres)> SELECT pid, state, wait_event_type, wait_event, pg_blocking_pids(pid) FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0;
+ pid | state  | wait_event_type |  wait_event   | pg_blocking_pids 
+-----+--------+-----------------+---------------+------------------
+ 513 | active | Lock            | transactionid | {511}
+(1 row)
+
+[5] [Sessão A] COMMIT;
+COMMIT
+
+      >>> Sessão B foi liberada e respondeu:
+ERROR:  duplicate key value violates unique constraint "uq_inscricao_ativa"
+DETAIL:  Key (id_estudante, id_atividade)=(1, 1) already exists.
+
+[6] [Sessão B] COMMIT;
+ROLLBACK
+
+lab_semana_tec (postgres)> SELECT COUNT(*) AS inscricoes_ativas FROM lab_inscricoes.inscricoes WHERE id_atividade = 1 AND situacao = 'ativa';
+ inscricoes_ativas 
+-------------------
+                 1
+(1 row)
+
+
+--- Resultado observado e explicação ---
+Teste 1: 2 inscrições ativas para capacidade 1 (inconsistência), sem nenhum
+erro ou bloqueio. Causa: cada sessão decidiu com base em uma contagem feita
+antes da outra confirmar. A transação não impediu isso, porque as duas
+inseriram linhas diferentes e não havia nada em comum para bloquear.
+Teste 2: a sessão B ficou bloqueada no INSERT e, depois do COMMIT de A,
+recebeu erro de chave duplicada. Quem protegeu foi o índice único parcial
+uq_inscricao_ativa. O COMMIT de B virou ROLLBACK porque a transação já tinha
+erro. Esse índice só evita o MESMO estudante repetido, não limita as vagas.

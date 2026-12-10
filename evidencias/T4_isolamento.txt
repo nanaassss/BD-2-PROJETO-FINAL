@@ -1,0 +1,232 @@
+T4 - Testes extras de isolamento
+================================
+Objetivo: Ver o que muda em REPEATABLE READ e SERIALIZABLE.
+Ambiente: PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) (Linux), cliente psql
+Executado em: 07/12/2026
+Hipótese inicial: Um isolamento maior pode mudar o resultado.
+
+
+--- Preparação: atividade 1 sem inscrições ---
+lab_semana_tec (postgres)> DELETE FROM lab_inscricoes.inscricoes WHERE id_atividade = 1;
+DELETE 1
+
+lab_semana_tec (postgres)> SELECT capacidade FROM lab_inscricoes.atividades WHERE id_atividade = 1;
+ capacidade 
+------------
+          1
+(1 row)
+
+lab_semana_tec (postgres)> SELECT COUNT(*) AS inscricoes_ativas FROM lab_inscricoes.inscricoes WHERE id_atividade = 1 AND situacao = 'ativa';
+ inscricoes_ativas 
+-------------------
+                 0
+(1 row)
+
+
+--- Versão inicial (sem bloqueio) em REPEATABLE READ ---
+[1] [Sessão A] BEGIN ISOLATION LEVEL REPEATABLE READ;
+BEGIN
+
+[1] [Sessão A] SELECT COUNT(*) AS inscricoes_ativas FROM lab_inscricoes.inscricoes WHERE id_atividade = 1 AND situacao = 'ativa';
+ inscricoes_ativas 
+-------------------
+                 0
+(1 row)
+
+[2] [Sessão B] BEGIN ISOLATION LEVEL REPEATABLE READ;
+BEGIN
+
+[2] [Sessão B] SELECT COUNT(*) AS inscricoes_ativas FROM lab_inscricoes.inscricoes WHERE id_atividade = 1 AND situacao = 'ativa';
+ inscricoes_ativas 
+-------------------
+                 0
+(1 row)
+
+[3] [Sessão A] INSERT INTO lab_inscricoes.inscricoes (id_estudante, id_atividade) VALUES (1, 1);
+INSERT 0 1
+
+[4] [Sessão B] INSERT INTO lab_inscricoes.inscricoes (id_estudante, id_atividade) VALUES (2, 1);
+INSERT 0 1
+
+[5] [Sessão A] COMMIT;
+COMMIT
+
+[6] [Sessão B] COMMIT;
+COMMIT
+
+lab_semana_tec (postgres)> SELECT COUNT(*) AS inscricoes_ativas FROM lab_inscricoes.inscricoes WHERE id_atividade = 1 AND situacao = 'ativa';
+ inscricoes_ativas 
+-------------------
+                 2
+(1 row)
+
+
+--- Preparação: atividade 1 sem inscrições ---
+lab_semana_tec (postgres)> DELETE FROM lab_inscricoes.inscricoes WHERE id_atividade = 1;
+DELETE 2
+
+lab_semana_tec (postgres)> SELECT capacidade FROM lab_inscricoes.atividades WHERE id_atividade = 1;
+ capacidade 
+------------
+          1
+(1 row)
+
+lab_semana_tec (postgres)> SELECT COUNT(*) AS inscricoes_ativas FROM lab_inscricoes.inscricoes WHERE id_atividade = 1 AND situacao = 'ativa';
+ inscricoes_ativas 
+-------------------
+                 0
+(1 row)
+
+
+--- Versão inicial (sem bloqueio) em SERIALIZABLE ---
+[1] [Sessão A] BEGIN ISOLATION LEVEL SERIALIZABLE;
+BEGIN
+
+[1] [Sessão A] SELECT COUNT(*) AS inscricoes_ativas FROM lab_inscricoes.inscricoes WHERE id_atividade = 1 AND situacao = 'ativa';
+ inscricoes_ativas 
+-------------------
+                 0
+(1 row)
+
+[2] [Sessão B] BEGIN ISOLATION LEVEL SERIALIZABLE;
+BEGIN
+
+[2] [Sessão B] SELECT COUNT(*) AS inscricoes_ativas FROM lab_inscricoes.inscricoes WHERE id_atividade = 1 AND situacao = 'ativa';
+ inscricoes_ativas 
+-------------------
+                 0
+(1 row)
+
+[3] [Sessão A] INSERT INTO lab_inscricoes.inscricoes (id_estudante, id_atividade) VALUES (1, 1);
+INSERT 0 1
+
+[4] [Sessão B] INSERT INTO lab_inscricoes.inscricoes (id_estudante, id_atividade) VALUES (2, 1);
+INSERT 0 1
+
+[5] [Sessão A] COMMIT;
+COMMIT
+
+[6] [Sessão B] COMMIT;
+ERROR:  could not serialize access due to read/write dependencies among transactions
+DETAIL:  Reason code: Canceled on identification as a pivot, during commit attempt.
+HINT:  The transaction might succeed if retried.
+
+lab_semana_tec (postgres)> SELECT COUNT(*) AS inscricoes_ativas FROM lab_inscricoes.inscricoes WHERE id_atividade = 1 AND situacao = 'ativa';
+ inscricoes_ativas 
+-------------------
+                 1
+(1 row)
+
+
+--- Preparação: atividade 1 sem inscrições ---
+lab_semana_tec (postgres)> DELETE FROM lab_inscricoes.inscricoes WHERE id_atividade = 1;
+DELETE 1
+
+lab_semana_tec (postgres)> SELECT capacidade FROM lab_inscricoes.atividades WHERE id_atividade = 1;
+ capacidade 
+------------
+          1
+(1 row)
+
+lab_semana_tec (postgres)> SELECT COUNT(*) AS inscricoes_ativas FROM lab_inscricoes.inscricoes WHERE id_atividade = 1 AND situacao = 'ativa';
+ inscricoes_ativas 
+-------------------
+                 0
+(1 row)
+
+
+--- Bloqueio manual FOR UPDATE em REPEATABLE READ (sem a proteção da função) ---
+ [Sessão A] BEGIN ISOLATION LEVEL REPEATABLE READ;
+BEGIN
+
+ [Sessão B] BEGIN ISOLATION LEVEL REPEATABLE READ;
+BEGIN
+
+ [Sessão A] SELECT COUNT(*) AS inscricoes_ativas FROM lab_inscricoes.inscricoes WHERE id_atividade = 1 AND situacao = 'ativa';
+ inscricoes_ativas 
+-------------------
+                 0
+(1 row)
+
+ [Sessão B] SELECT COUNT(*) AS inscricoes_ativas FROM lab_inscricoes.inscricoes WHERE id_atividade = 1 AND situacao = 'ativa';
+ inscricoes_ativas 
+-------------------
+                 0
+(1 row)
+
+ [Sessão A] SELECT capacidade FROM lab_inscricoes.atividades WHERE id_atividade = 1 FOR UPDATE;
+ capacidade 
+------------
+          1
+(1 row)
+
+ [Sessão A] INSERT INTO lab_inscricoes.inscricoes (id_estudante, id_atividade) VALUES (1, 1);
+INSERT 0 1
+
+ [Sessão B] SELECT capacidade FROM lab_inscricoes.atividades WHERE id_atividade = 1 FOR UPDATE;
+      ... Sessão B BLOQUEADA (sem resposta, esperando)
+
+ [Sessão A] COMMIT;
+COMMIT
+
+      >>> Sessão B foi liberada e respondeu:
+ capacidade 
+------------
+          1
+(1 row)
+
+ [Sessão B] SELECT COUNT(*) AS inscricoes_ativas FROM lab_inscricoes.inscricoes WHERE id_atividade = 1 AND situacao = 'ativa';
+ inscricoes_ativas 
+-------------------
+                 0
+(1 row)
+
+ [Sessão B] INSERT INTO lab_inscricoes.inscricoes (id_estudante, id_atividade) VALUES (2, 1);
+INSERT 0 1
+
+ [Sessão B] COMMIT;
+COMMIT
+
+lab_semana_tec (postgres)> SELECT COUNT(*) AS inscricoes_ativas FROM lab_inscricoes.inscricoes WHERE id_atividade = 1 AND situacao = 'ativa';
+ inscricoes_ativas 
+-------------------
+                 2
+(1 row)
+
+
+--- Preparação: atividade 1 sem inscrições ---
+lab_semana_tec (postgres)> DELETE FROM lab_inscricoes.inscricoes WHERE id_atividade = 1;
+DELETE 2
+
+lab_semana_tec (postgres)> SELECT capacidade FROM lab_inscricoes.atividades WHERE id_atividade = 1;
+ capacidade 
+------------
+          1
+(1 row)
+
+lab_semana_tec (postgres)> SELECT COUNT(*) AS inscricoes_ativas FROM lab_inscricoes.inscricoes WHERE id_atividade = 1 AND situacao = 'ativa';
+ inscricoes_ativas 
+-------------------
+                 0
+(1 row)
+
+
+--- Função final chamada em REPEATABLE READ (recusada) ---
+ [Sessão A] BEGIN ISOLATION LEVEL REPEATABLE READ;
+BEGIN
+
+ [Sessão A] SELECT lab_inscricoes.fazer_inscricao(1, 1);
+ERROR:  Use READ COMMITTED para fazer inscrições
+CONTEXT:  PL/pgSQL function fazer_inscricao(integer,integer) line 9 at RAISE
+
+ [Sessão A] ROLLBACK;
+ROLLBACK
+
+
+--- Resultado observado e explicação ---
+SERIALIZABLE: uma das transações foi cancelada com erro de serialização, e a
+aplicação teria que tentar de novo.
+REPEATABLE READ: sem bloqueio, as duas inseriram (2 inscrições). Mesmo com FOR
+UPDATE manual, B continuou contando 0 depois de esperar, porque usa a "foto"
+dos dados tirada no começo da transação (MVCC), e a capacidade estourou. Por
+isso a função final recusa REPEATABLE READ.

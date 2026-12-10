@@ -1,0 +1,266 @@
+T3 - Solução concorrente e validação
+====================================
+Objetivo: Garantir só uma inscrição na atividade de capacidade 1.
+Ambiente: PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) (Linux), cliente psql
+Executado em: 07/12/2026
+Hipótese inicial: Com FOR UPDATE a sessão B espera e depois recebe SEM_VAGA.
+
+
+--- Preparação: atividade 1 sem inscrições ---
+lab_semana_tec (postgres)> DELETE FROM lab_inscricoes.inscricoes WHERE id_atividade = 1;
+DELETE 1
+
+lab_semana_tec (postgres)> SELECT capacidade FROM lab_inscricoes.atividades WHERE id_atividade = 1;
+ capacidade 
+------------
+          1
+(1 row)
+
+lab_semana_tec (postgres)> SELECT COUNT(*) AS inscricoes_ativas FROM lab_inscricoes.inscricoes WHERE id_atividade = 1 AND situacao = 'ativa';
+ inscricoes_ativas 
+-------------------
+                 0
+(1 row)
+
+
+--- Teste 1: A faz COMMIT ---
+[1] [Sessão A] BEGIN;
+BEGIN
+
+[1] [Sessão A] SELECT lab_inscricoes.fazer_inscricao(1, 1);
+ fazer_inscricao 
+-----------------
+ INSCRITO
+(1 row)
+
+[2] [Sessão B] BEGIN;
+BEGIN
+
+[2] [Sessão B] SELECT lab_inscricoes.fazer_inscricao(2, 1);
+      ... Sessão B BLOQUEADA (sem resposta, esperando)
+
+Consulta feita por uma terceira conexão durante a espera:
+lab_semana_tec (postgres)> SELECT pid, usename, state, wait_event_type, wait_event, pg_blocking_pids(pid) FROM pg_stat_activity WHERE datname = current_database() AND usename = 'u_operador' ORDER BY pid;
+ pid |  usename   |        state        | wait_event_type |  wait_event   | pg_blocking_pids 
+-----+------------+---------------------+-----------------+---------------+------------------
+ 528 | u_operador | idle in transaction | Client          | ClientRead    | {}
+ 530 | u_operador | active              | Lock            | transactionid | {528}
+(2 rows)
+
+lab_semana_tec (postgres)> SELECT pid, locktype, mode, granted FROM pg_locks WHERE locktype IN ('transactionid','tuple') ORDER BY pid, locktype;
+ pid |   locktype    |        mode         | granted 
+-----+---------------+---------------------+---------
+ 528 | transactionid | ExclusiveLock       | t
+ 530 | transactionid | ShareLock           | f
+ 530 | tuple         | AccessExclusiveLock | t
+(3 rows)
+
+[3] [Sessão A] COMMIT;
+COMMIT
+
+      >>> Sessão B foi liberada e respondeu:
+ fazer_inscricao 
+-----------------
+ SEM_VAGA
+(1 row)
+
+[4] [Sessão B] COMMIT;
+COMMIT
+
+lab_semana_tec (postgres)> SELECT id_estudante, situacao FROM lab_inscricoes.inscricoes WHERE id_atividade = 1;
+ id_estudante | situacao 
+--------------+----------
+            1 | ativa
+(1 row)
+
+
+--- Preparação: atividade 1 sem inscrições ---
+lab_semana_tec (postgres)> DELETE FROM lab_inscricoes.inscricoes WHERE id_atividade = 1;
+DELETE 1
+
+lab_semana_tec (postgres)> SELECT capacidade FROM lab_inscricoes.atividades WHERE id_atividade = 1;
+ capacidade 
+------------
+          1
+(1 row)
+
+lab_semana_tec (postgres)> SELECT COUNT(*) AS inscricoes_ativas FROM lab_inscricoes.inscricoes WHERE id_atividade = 1 AND situacao = 'ativa';
+ inscricoes_ativas 
+-------------------
+                 0
+(1 row)
+
+
+--- Teste 2: A faz ROLLBACK ---
+[1] [Sessão A] BEGIN;
+BEGIN
+
+[1] [Sessão A] SELECT lab_inscricoes.fazer_inscricao(1, 1);
+ fazer_inscricao 
+-----------------
+ INSCRITO
+(1 row)
+
+[2] [Sessão B] BEGIN;
+BEGIN
+
+[2] [Sessão B] SELECT lab_inscricoes.fazer_inscricao(2, 1);
+      ... Sessão B BLOQUEADA (sem resposta, esperando)
+
+Consulta feita por uma terceira conexão durante a espera:
+lab_semana_tec (postgres)> SELECT pid, usename, state, wait_event_type, wait_event, pg_blocking_pids(pid) FROM pg_stat_activity WHERE datname = current_database() AND usename = 'u_operador' ORDER BY pid;
+ pid |  usename   |        state        | wait_event_type |  wait_event   | pg_blocking_pids 
+-----+------------+---------------------+-----------------+---------------+------------------
+ 544 | u_operador | idle in transaction | Client          | ClientRead    | {}
+ 546 | u_operador | active              | Lock            | transactionid | {544}
+(2 rows)
+
+lab_semana_tec (postgres)> SELECT pid, locktype, mode, granted FROM pg_locks WHERE locktype IN ('transactionid','tuple') ORDER BY pid, locktype;
+ pid |   locktype    |        mode         | granted 
+-----+---------------+---------------------+---------
+ 544 | transactionid | ExclusiveLock       | t
+ 546 | transactionid | ShareLock           | f
+ 546 | tuple         | AccessExclusiveLock | t
+(3 rows)
+
+[3] [Sessão A] ROLLBACK;
+ROLLBACK
+
+      >>> Sessão B foi liberada e respondeu:
+ fazer_inscricao 
+-----------------
+ INSCRITO
+(1 row)
+
+[4] [Sessão B] COMMIT;
+COMMIT
+
+lab_semana_tec (postgres)> SELECT id_estudante, situacao FROM lab_inscricoes.inscricoes WHERE id_atividade = 1;
+ id_estudante | situacao 
+--------------+----------
+            2 | ativa
+(1 row)
+
+
+--- Teste 3: mesmo estudante e cancelamento repetido ---
+lab_semana_tec (u_operador)> SELECT lab_inscricoes.fazer_inscricao(2, 1);
+ fazer_inscricao 
+-----------------
+ JA_INSCRITO
+(1 row)
+
+lab_semana_tec (u_operador)> SELECT lab_inscricoes.cancelar_inscricao(2, 1);
+ cancelar_inscricao 
+--------------------
+ CANCELADA
+(1 row)
+
+lab_semana_tec (u_operador)> SELECT lab_inscricoes.cancelar_inscricao(2, 1);
+ cancelar_inscricao 
+--------------------
+ NADA_A_CANCELAR
+(1 row)
+
+
+--- Preparação: atividade 1 sem inscrições ---
+lab_semana_tec (postgres)> DELETE FROM lab_inscricoes.inscricoes WHERE id_atividade = 1;
+DELETE 1
+
+lab_semana_tec (postgres)> SELECT capacidade FROM lab_inscricoes.atividades WHERE id_atividade = 1;
+ capacidade 
+------------
+          1
+(1 row)
+
+lab_semana_tec (postgres)> SELECT COUNT(*) AS inscricoes_ativas FROM lab_inscricoes.inscricoes WHERE id_atividade = 1 AND situacao = 'ativa';
+ inscricoes_ativas 
+-------------------
+                 0
+(1 row)
+
+
+--- Teste 4: dois cancelamentos ao mesmo tempo ---
+lab_semana_tec (u_operador)> SELECT lab_inscricoes.fazer_inscricao(2, 1);
+ fazer_inscricao 
+-----------------
+ INSCRITO
+(1 row)
+
+ [Sessão A] BEGIN;
+BEGIN
+
+ [Sessão A] SELECT lab_inscricoes.cancelar_inscricao(2, 1);
+ cancelar_inscricao 
+--------------------
+ CANCELADA
+(1 row)
+
+ [Sessão B] BEGIN;
+BEGIN
+
+ [Sessão B] SELECT lab_inscricoes.cancelar_inscricao(2, 1);
+      ... Sessão B BLOQUEADA (sem resposta, esperando)
+
+ [Sessão A] COMMIT;
+COMMIT
+
+      >>> Sessão B foi liberada e respondeu:
+ cancelar_inscricao 
+--------------------
+ NADA_A_CANCELAR
+(1 row)
+
+ [Sessão B] COMMIT;
+COMMIT
+
+
+--- Preparação: atividade 1 sem inscrições ---
+lab_semana_tec (postgres)> DELETE FROM lab_inscricoes.inscricoes WHERE id_atividade = 1;
+DELETE 1
+
+lab_semana_tec (postgres)> SELECT capacidade FROM lab_inscricoes.atividades WHERE id_atividade = 1;
+ capacidade 
+------------
+          1
+(1 row)
+
+lab_semana_tec (postgres)> SELECT COUNT(*) AS inscricoes_ativas FROM lab_inscricoes.inscricoes WHERE id_atividade = 1 AND situacao = 'ativa';
+ inscricoes_ativas 
+-------------------
+                 0
+(1 row)
+
+
+--- Teste 5: dez estudantes tentando ao mesmo tempo (conexões independentes) ---
+estudante  1: INSCRITO
+estudante  2: SEM_VAGA
+estudante  3: SEM_VAGA
+estudante  4: SEM_VAGA
+estudante  5: SEM_VAGA
+estudante  6: SEM_VAGA
+estudante  7: SEM_VAGA
+estudante  8: SEM_VAGA
+estudante  9: SEM_VAGA
+estudante 10: SEM_VAGA
+
+lab_semana_tec (postgres)> SELECT COUNT(*) AS inscricoes_ativas FROM lab_inscricoes.inscricoes WHERE id_atividade = 1 AND situacao = 'ativa';
+ inscricoes_ativas 
+-------------------
+                 1
+(1 row)
+
+
+--- Verificação geral das regras (deve retornar zero linhas) ---
+lab_semana_tec (postgres)> SELECT a.id_atividade, a.capacidade, COUNT(*) AS ativas FROM lab_inscricoes.atividades a JOIN lab_inscricoes.inscricoes i USING (id_atividade) WHERE i.situacao='ativa' GROUP BY a.id_atividade HAVING COUNT(*) > a.capacidade;
+ id_atividade | capacidade | ativas 
+--------------+------------+--------
+(0 rows)
+
+
+--- Resultado observado e explicação ---
+Nos testes 1 e 2 a sessão B ficou bloqueada enquanto A segurava a linha da
+atividade. Com COMMIT de A, B contou de novo, viu a vaga ocupada e recebeu
+SEM_VAGA. Com ROLLBACK de A, a inscrição foi desfeita e B recebeu INSCRITO.
+No teste 5, das 10 tentativas só 1 foi aceita. O mesmo estudante recebeu
+JA_INSCRITO e o segundo cancelamento devolveu NADA_A_CANCELAR, inclusive
+quando os dois cancelamentos foram simultâneos.

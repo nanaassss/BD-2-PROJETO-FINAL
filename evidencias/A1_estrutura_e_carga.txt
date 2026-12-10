@@ -1,0 +1,131 @@
+A1 - Preparação e organização
+=============================
+Objetivo: Criar o banco, o esquema lab_inscricoes, as tabelas e a carga.
+Ambiente: PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) (Linux), cliente psql
+Executado em: 07/12/2026
+Hipótese inicial: As restrições vão barrar dados inválidos.
+
+
+--- Criação ---
+$ psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres -f sql/00_criar_banco.sql
+CREATE DATABASE
+
+$ psql -X -v ON_ERROR_STOP=1 -U postgres -d lab_semana_tec -f sql/01_estrutura.sql
+CREATE SCHEMA
+SET
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE INDEX
+
+$ psql -X -v ON_ERROR_STOP=1 -U postgres -d lab_semana_tec -f sql/02_dados.sql
+SET
+BEGIN
+INSERT 0 10
+INSERT 0 3
+INSERT 0 7
+INSERT 0 1
+COMMIT
+
+
+--- Tabelas ---
+lab_semana_tec (postgres)> \d lab_inscricoes.estudantes
+            Table "lab_inscricoes.estudantes"
+    Column    |  Type   | Collation | Nullable | Default 
+--------------+---------+-----------+----------+---------
+ id_estudante | integer |           | not null | 
+ matricula    | text    |           | not null | 
+ nome         | text    |           | not null | 
+ email        | text    |           | not null | 
+Indexes:
+    "estudantes_pkey" PRIMARY KEY, btree (id_estudante)
+    "estudantes_email_key" UNIQUE CONSTRAINT, btree (email)
+    "estudantes_matricula_key" UNIQUE CONSTRAINT, btree (matricula)
+Referenced by:
+    TABLE "lab_inscricoes.inscricoes" CONSTRAINT "inscricoes_id_estudante_fkey" FOREIGN KEY (id_estudante) REFERENCES lab_inscricoes.estudantes(id_estudante)
+
+lab_semana_tec (postgres)> \d lab_inscricoes.atividades
+            Table "lab_inscricoes.atividades"
+    Column    |  Type   | Collation | Nullable | Default 
+--------------+---------+-----------+----------+---------
+ id_atividade | integer |           | not null | 
+ nome         | text    |           | not null | 
+ capacidade   | integer |           | not null | 
+Indexes:
+    "atividades_pkey" PRIMARY KEY, btree (id_atividade)
+Check constraints:
+    "atividades_capacidade_check" CHECK (capacidade > 0)
+Referenced by:
+    TABLE "lab_inscricoes.inscricoes" CONSTRAINT "inscricoes_id_atividade_fkey" FOREIGN KEY (id_atividade) REFERENCES lab_inscricoes.atividades(id_atividade)
+
+lab_semana_tec (postgres)> \d lab_inscricoes.inscricoes
+                                 Table "lab_inscricoes.inscricoes"
+      Column       |           Type           | Collation | Nullable |           Default            
+-------------------+--------------------------+-----------+----------+------------------------------
+ id_inscricao      | integer                  |           | not null | generated always as identity
+ id_estudante      | integer                  |           | not null | 
+ id_atividade      | integer                  |           | not null | 
+ situacao          | text                     |           | not null | 'ativa'::text
+ data_inscricao    | timestamp with time zone |           | not null | now()
+ data_cancelamento | timestamp with time zone |           |          | 
+Indexes:
+    "inscricoes_pkey" PRIMARY KEY, btree (id_inscricao)
+    "uq_inscricao_ativa" UNIQUE, btree (id_estudante, id_atividade) WHERE situacao = 'ativa'::text
+Check constraints:
+    "inscricoes_check" CHECK ((situacao = 'ativa'::text) = (data_cancelamento IS NULL))
+    "inscricoes_situacao_check" CHECK (situacao = ANY (ARRAY['ativa'::text, 'cancelada'::text]))
+Foreign-key constraints:
+    "inscricoes_id_atividade_fkey" FOREIGN KEY (id_atividade) REFERENCES lab_inscricoes.atividades(id_atividade)
+    "inscricoes_id_estudante_fkey" FOREIGN KEY (id_estudante) REFERENCES lab_inscricoes.estudantes(id_estudante)
+
+
+--- Dados ---
+lab_semana_tec (postgres)> SELECT * FROM lab_inscricoes.estudantes ORDER BY 1;
+ id_estudante | matricula |      nome      |        email         
+--------------+-----------+----------------+----------------------
+            1 | ADS001    | Ana Teste      | ana@exemplo.com
+            2 | ADS002    | Bruno Teste    | bruno@exemplo.com
+            3 | ADS003    | Carla Teste    | carla@exemplo.com
+            4 | ADS004    | Diego Teste    | diego@exemplo.com
+            5 | ADS005    | Elisa Teste    | elisa@exemplo.com
+            6 | ADS006    | Felipe Teste   | felipe@exemplo.com
+            7 | ADS007    | Gabriela Teste | gabriela@exemplo.com
+            8 | ADS008    | Hugo Teste     | hugo@exemplo.com
+            9 | ADS009    | Isabela Teste  | isabela@exemplo.com
+           10 | ADS010    | João Teste     | joao@exemplo.com
+(10 rows)
+
+
+--- Capacidade e inscrições ativas ---
+$ psql -X -U postgres -d lab_semana_tec -f sql/consulta_vagas.sql
+ id_atividade |           nome            | capacidade | inscricoes_ativas | vagas_livres 
+--------------+---------------------------+------------+-------------------+--------------
+            1 | Oficina de Banco de Dados |          1 |                 0 |            1
+            2 | Oficina de Git            |          5 |                 3 |            2
+            3 | Oficina de Linux          |          8 |                 4 |            4
+(3 rows)
+
+
+--- Testes das restrições (todos devem dar erro) ---
+lab_semana_tec (postgres)> INSERT INTO lab_inscricoes.atividades VALUES (99, 'Sem vaga', 0);
+ERROR:  new row for relation "atividades" violates check constraint "atividades_capacidade_check"
+DETAIL:  Failing row contains (99, Sem vaga, 0).
+
+lab_semana_tec (postgres)> INSERT INTO lab_inscricoes.inscricoes (id_estudante,id_atividade) VALUES (999, 2);
+ERROR:  insert or update on table "inscricoes" violates foreign key constraint "inscricoes_id_estudante_fkey"
+DETAIL:  Key (id_estudante)=(999) is not present in table "estudantes".
+
+lab_semana_tec (postgres)> INSERT INTO lab_inscricoes.inscricoes (id_estudante,id_atividade) VALUES (3, 2);
+ERROR:  duplicate key value violates unique constraint "uq_inscricao_ativa"
+DETAIL:  Key (id_estudante, id_atividade)=(3, 2) already exists.
+
+lab_semana_tec (postgres)> INSERT INTO lab_inscricoes.inscricoes (id_estudante,id_atividade,situacao) VALUES (1, 2, 'talvez');
+ERROR:  new row for relation "inscricoes" violates check constraint "inscricoes_check"
+DETAIL:  Failing row contains (11, 1, 2, talvez, 2026-12-07 23:29:59.448704-03, null).
+
+
+--- Resultado observado e explicação ---
+Os quatro INSERTs inválidos foram recusados: CHECK de capacidade, chave
+estrangeira, índice único parcial e CHECK da situação. A capacidade MÁXIMA de
+inscrições não é coberta por essas restrições (um CHECK só enxerga a própria
+linha), por isso ela é tratada no T2/T3.

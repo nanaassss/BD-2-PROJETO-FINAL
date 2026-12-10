@@ -1,0 +1,86 @@
+A4 - Observação das sessões
+===========================
+Objetivo: Comparar pg_stat_activity com uma, duas sessões e com bloqueio.
+Ambiente: PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) (Linux), cliente psql
+Executado em: 07/12/2026
+Hipótese inicial: Cada conexão aparece como uma linha com pid próprio.
+
+
+--- Uma sessão ---
+ [Sessão A] SELECT pid, usename, datname, state,        wait_event_type, wait_event FROM pg_stat_activity WHERE datname = current_database() ORDER BY pid;
+ pid | usename  |    datname     | state  | wait_event_type | wait_event 
+-----+----------+----------------+--------+-----------------+------------
+ 425 | postgres | lab_semana_tec | active |                 | 
+(1 row)
+
+
+--- Duas sessões ---
+ [Sessão B] SELECT pg_backend_pid();
+ pg_backend_pid 
+----------------
+            427
+(1 row)
+
+ [Sessão A] SELECT pid, usename, datname, state,        wait_event_type, wait_event FROM pg_stat_activity WHERE datname = current_database() ORDER BY pid;
+ pid | usename  |    datname     | state  | wait_event_type | wait_event 
+-----+----------+----------------+--------+-----------------+------------
+ 425 | postgres | lab_semana_tec | active |                 | 
+ 427 | postgres | lab_semana_tec | idle   | Client          | ClientRead
+(2 rows)
+
+
+--- A em transação aberta e B esperando ---
+ [Sessão A] BEGIN;
+BEGIN
+
+ [Sessão A] SELECT * FROM lab_inscricoes.atividades WHERE id_atividade = 2 FOR UPDATE;
+ id_atividade |      nome      | capacidade 
+--------------+----------------+------------
+            2 | Oficina de Git |          5
+(1 row)
+
+ [Sessão B] SELECT * FROM lab_inscricoes.atividades WHERE id_atividade = 2 FOR UPDATE;
+      ... Sessão B BLOQUEADA (sem resposta, esperando)
+
+ [Sessão C] SELECT pid, usename, datname, state,        wait_event_type, wait_event FROM pg_stat_activity WHERE datname = current_database() ORDER BY pid;
+ pid | usename  |    datname     |        state        | wait_event_type |  wait_event   
+-----+----------+----------------+---------------------+-----------------+---------------
+ 425 | postgres | lab_semana_tec | idle in transaction | Client          | ClientRead
+ 427 | postgres | lab_semana_tec | active              | Lock            | transactionid
+ 429 | postgres | lab_semana_tec | active              |                 | 
+(3 rows)
+
+ [Sessão A] COMMIT;
+COMMIT
+
+      >>> Sessão B foi liberada e respondeu:
+ id_atividade |      nome      | capacidade 
+--------------+----------------+------------
+            2 | Oficina de Git |          5
+(1 row)
+
+
+--- Mesma consulta com o perfil consulta (sem privilégio extra) ---
+ [Sessão B] SELECT current_user;
+ current_user 
+--------------
+ u_consulta
+(1 row)
+
+ [Sessão B] SELECT pid, usename, datname, state,        wait_event_type, wait_event FROM pg_stat_activity WHERE datname = current_database() ORDER BY pid;
+ pid |  usename   |    datname     | state  | wait_event_type | wait_event 
+-----+------------+----------------+--------+-----------------+------------
+ 431 | postgres   | lab_semana_tec |        |                 | 
+ 433 | u_consulta | lab_semana_tec | active |                 | 
+(2 rows)
+
+
+--- Resultado observado e explicação ---
+pid: número do processo do servidor que atende a conexão. usename: role
+conectada. state: "active" está executando; "idle" está parada; "idle in
+transaction" abriu BEGIN e ainda não terminou (pode estar segurando bloqueios).
+wait_event_type/wait_event mostram o que a sessão espera: "Client/ClientRead"
+é esperar o próximo comando; "Lock/transactionid" é esperar outra transação
+terminar. Com uma sessão há uma linha; com duas, duas linhas com pids
+diferentes. O perfil sem privilégio vê que a outra sessão existe, mas não vê
+os detalhes (state e wait_event ficam vazios).

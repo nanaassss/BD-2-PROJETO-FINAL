@@ -1,0 +1,139 @@
+A2 - Controle de acesso
+=======================
+Objetivo: Testar os perfis administrador, operador e consulta.
+Ambiente: PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) (Linux), cliente psql
+Executado em: 07/12/2026
+Hipótese inicial: Cada usuário só faz o que o perfil permite.
+
+
+--- Aplicação dos scripts ---
+$ psql -X -v ON_ERROR_STOP=1 -U postgres -d lab_semana_tec -f sql/03_permissoes.sql
+DO
+REVOKE
+GRANT
+ALTER SCHEMA
+ALTER TABLE
+ALTER TABLE
+ALTER TABLE
+GRANT
+GRANT
+REVOKE
+
+$ psql -X -v ON_ERROR_STOP=1 -U postgres -d lab_semana_tec -f sql/05_concorrencia.sql
+BEGIN
+CREATE FUNCTION
+CREATE FUNCTION
+ALTER FUNCTION
+ALTER FUNCTION
+REVOKE
+REVOKE
+GRANT
+GRANT
+COMMIT
+
+--- Roles criadas ---
+lab_semana_tec (postgres)> SELECT r.rolname, r.rolcanlogin, m.rolname AS membro_de FROM pg_roles r LEFT JOIN pg_auth_members am ON am.member=r.oid LEFT JOIN pg_roles m ON m.oid=am.roleid WHERE r.rolname ~ '^(lab|u)_' ORDER BY 1;
+   rolname    | rolcanlogin |  membro_de   
+--------------+-------------+--------------
+ lab_admin    | f           | 
+ lab_consulta | f           | 
+ lab_operador | f           | 
+ u_admin      | t           | lab_admin
+ u_consulta   | t           | lab_consulta
+ u_operador   | t           | lab_operador
+(6 rows)
+
+lab_semana_tec (postgres)> \dp lab_inscricoes.*
+                                                  Access privileges
+     Schema     |            Name             |   Type   |      Access privileges      | Column privileges | Policies 
+----------------+-----------------------------+----------+-----------------------------+-------------------+----------
+ lab_inscricoes | atividades                  | table    | lab_admin=arwdDxt/lab_admin+|                   | 
+                |                             |          | lab_operador=r/lab_admin   +|                   | 
+                |                             |          | lab_consulta=r/lab_admin    |                   | 
+ lab_inscricoes | estudantes                  | table    | lab_admin=arwdDxt/lab_admin+|                   | 
+                |                             |          | lab_operador=r/lab_admin   +|                   | 
+                |                             |          | lab_consulta=r/lab_admin    |                   | 
+ lab_inscricoes | inscricoes                  | table    | lab_admin=arwdDxt/lab_admin+|                   | 
+                |                             |          | lab_operador=r/lab_admin   +|                   | 
+                |                             |          | lab_consulta=r/lab_admin    |                   | 
+ lab_inscricoes | inscricoes_id_inscricao_seq | sequence |                             |                   | 
+(4 rows)
+
+
+--- Perfil CONSULTA ---
+lab_semana_tec (u_consulta)> SELECT current_user, session_user;
+ current_user | session_user 
+--------------+--------------
+ u_consulta   | u_consulta
+(1 row)
+
+lab_semana_tec (u_consulta)> SELECT nome, capacidade FROM lab_inscricoes.atividades ORDER BY id_atividade;
+           nome            | capacidade 
+---------------------------+------------
+ Oficina de Banco de Dados |          1
+ Oficina de Git            |          5
+ Oficina de Linux          |          8
+(3 rows)
+
+lab_semana_tec (u_consulta)> DELETE FROM lab_inscricoes.inscricoes;
+ERROR:  permission denied for table inscricoes
+
+lab_semana_tec (u_consulta)> SELECT lab_inscricoes.fazer_inscricao(1, 2);
+ERROR:  permission denied for function fazer_inscricao
+
+
+--- Perfil OPERADOR ---
+lab_semana_tec (u_operador)> SELECT current_user, session_user;
+ current_user | session_user 
+--------------+--------------
+ u_operador   | u_operador
+(1 row)
+
+lab_semana_tec (u_operador)> SELECT lab_inscricoes.fazer_inscricao(1, 2);
+ fazer_inscricao 
+-----------------
+ INSCRITO
+(1 row)
+
+lab_semana_tec (u_operador)> SELECT lab_inscricoes.cancelar_inscricao(1, 2);
+ cancelar_inscricao 
+--------------------
+ CANCELADA
+(1 row)
+
+lab_semana_tec (u_operador)> INSERT INTO lab_inscricoes.inscricoes (id_estudante,id_atividade) VALUES (1, 2);
+ERROR:  permission denied for table inscricoes
+
+lab_semana_tec (u_operador)> ALTER TABLE lab_inscricoes.atividades ADD COLUMN sala TEXT;
+ERROR:  must be owner of table atividades
+
+
+--- Perfil ADMINISTRADOR ---
+lab_semana_tec (u_admin)> SELECT current_user, session_user;
+ current_user | session_user 
+--------------+--------------
+ u_admin      | u_admin
+(1 row)
+
+lab_semana_tec (u_admin)> ALTER TABLE lab_inscricoes.atividades ADD COLUMN sala TEXT;
+ALTER TABLE
+
+lab_semana_tec (u_admin)> ALTER TABLE lab_inscricoes.atividades DROP COLUMN sala;
+ALTER TABLE
+
+lab_semana_tec (u_admin)> VACUUM ANALYZE lab_inscricoes.inscricoes;
+VACUUM
+
+lab_semana_tec (u_admin)> CREATE ROLE intruso;
+ERROR:  permission denied to create role
+DETAIL:  Only roles with the CREATEROLE attribute may create roles.
+
+
+--- Resultado observado e explicação ---
+CONSULTA leu os dados, mas não apagou nem executou a função (permission denied).
+OPERADOR inscreveu e cancelou pelas funções, mas o INSERT direto e o ALTER
+TABLE foram negados. ADMINISTRADOR alterou a estrutura e fez manutenção porque
+é membro de lab_admin (dono dos objetos), mas não pode criar roles: ele não é
+superusuário do servidor.
+Obs.: o laboratório usa autenticação local "trust", por isso não há senha.
+Em um servidor comum, definir senhas com \password (nunca no arquivo).
